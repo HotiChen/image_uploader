@@ -1,0 +1,16 @@
+services:
+  google_drive:
+    enabled: true
+  google_photos:
+    enabled: false
+  flickr:
+    enabled: false
+  cloudflare_r2:
+    enabled: true
+
+sync:
+  interval_minutes: 60
+
+dedup:
+  hamming_threshold: 10
+  thumbnail_size: 256

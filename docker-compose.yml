@@ -1,0 +1,133 @@
+version: "3.9"
+
+# =============================================================================
+# Photo Manager — docker-compose
+#
+# Services:
+#   api      — FastAPI application (uvicorn)
+#   worker   — Celery worker (processes background sync/dedup tasks)
+#   redis    — Message broker for Celery
+#   postgres — PostgreSQL database (SaaS mode)
+# =============================================================================
+
+services:
+
+  # ---------------------------------------------------------------------------
+  # API service
+  # ---------------------------------------------------------------------------
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: runtime
+    image: photo-manager-api:latest
+    ports:
+      - "8000:8000"
+    environment:
+      - DATABASE_URL=postgresql://photo:photo@postgres:5432/photodb
+      - REDIS_URL=redis://redis:6379/0
+      - TASK_BACKEND=celery
+      - AUTH_MODE=${AUTH_MODE:-local}
+      - SECRET_KEY=${SECRET_KEY:-change-me-in-production}
+      - LOCAL_USER_ID=${LOCAL_USER_ID:-local}
+      - ALLOWED_ORIGINS=${ALLOWED_ORIGINS:-http://localhost:8000}
+      - GOOGLE_CLIENT_ID=${GOOGLE_CLIENT_ID:-}
+      - GOOGLE_CLIENT_SECRET=${GOOGLE_CLIENT_SECRET:-}
+      - GOOGLE_REDIRECT_URI=${GOOGLE_REDIRECT_URI:-http://localhost:8000/api/v1/auth/google/callback}
+      - FLICKR_API_KEY=${FLICKR_API_KEY:-}
+      - FLICKR_API_SECRET=${FLICKR_API_SECRET:-}
+      - FLICKR_REDIRECT_URI=${FLICKR_REDIRECT_URI:-http://localhost:8000/api/v1/auth/flickr/callback}
+      - R2_ACCESS_KEY=${R2_ACCESS_KEY:-}
+      - R2_SECRET_KEY=${R2_SECRET_KEY:-}
+      - R2_ENDPOINT=${R2_ENDPOINT:-}
+      - R2_BUCKET=${R2_BUCKET:-}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/v1/stats')"]
+      interval: 30s
+      timeout: 10s
+      start_period: 15s
+      retries: 3
+    restart: unless-stopped
+    volumes:
+      - ./config.yaml:/app/config.yaml:ro
+
+  # ---------------------------------------------------------------------------
+  # Celery worker
+  # ---------------------------------------------------------------------------
+  worker:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: runtime
+    image: photo-manager-api:latest
+    command: celery -A backend.tasks.celery_app.celery_app worker --loglevel=info --concurrency=2
+    environment:
+      - DATABASE_URL=postgresql://photo:photo@postgres:5432/photodb
+      - REDIS_URL=redis://redis:6379/0
+      - TASK_BACKEND=celery
+      - SECRET_KEY=${SECRET_KEY:-change-me-in-production}
+      - LOCAL_USER_ID=${LOCAL_USER_ID:-local}
+      - GOOGLE_CLIENT_ID=${GOOGLE_CLIENT_ID:-}
+      - GOOGLE_CLIENT_SECRET=${GOOGLE_CLIENT_SECRET:-}
+      - GOOGLE_REDIRECT_URI=${GOOGLE_REDIRECT_URI:-http://localhost:8000/api/v1/auth/google/callback}
+      - FLICKR_API_KEY=${FLICKR_API_KEY:-}
+      - FLICKR_API_SECRET=${FLICKR_API_SECRET:-}
+      - FLICKR_REDIRECT_URI=${FLICKR_REDIRECT_URI:-http://localhost:8000/api/v1/auth/flickr/callback}
+      - R2_ACCESS_KEY=${R2_ACCESS_KEY:-}
+      - R2_SECRET_KEY=${R2_SECRET_KEY:-}
+      - R2_ENDPOINT=${R2_ENDPOINT:-}
+      - R2_BUCKET=${R2_BUCKET:-}
+    depends_on:
+      - redis
+      - postgres
+    restart: unless-stopped
+    volumes:
+      - ./config.yaml:/app/config.yaml:ro
+
+  # ---------------------------------------------------------------------------
+  # Redis (Celery broker + result backend)
+  # ---------------------------------------------------------------------------
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+    volumes:
+      - redis_data:/data
+
+  # ---------------------------------------------------------------------------
+  # PostgreSQL
+  # ---------------------------------------------------------------------------
+  postgres:
+    image: postgres:16-alpine
+    ports:
+      - "5432:5432"
+    environment:
+      - POSTGRES_USER=photo
+      - POSTGRES_PASSWORD=photo
+      - POSTGRES_DB=photodb
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U photo -d photodb"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+
+# =============================================================================
+# Named volumes
+# =============================================================================
+volumes:
+  redis_data:
+  postgres_data:

@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Photo Manager</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <header>
+    <h1>Photo Manager</h1>
+    <nav id="main-nav">
+      <button class="nav-btn active" onclick="showPage('dashboard')">Dashboard</button>
+      <button class="nav-btn" onclick="showPage('photos')">Photos</button>
+      <button class="nav-btn" onclick="showPage('duplicates')">Duplicates</button>
+      <button class="nav-btn" onclick="showPage('upload')">Upload</button>
+    </nav>
+    <div id="sync-controls">
+      <button id="btn-sync-all" onclick="syncAll()">Sync All</button>
+      <button id="btn-dedup-scan" onclick="runDedupScan()">Scan Duplicates</button>
+    </div>
+  </header>
+
+  <main>
+    <!-- Dashboard Page -->
+    <div id="page-dashboard" class="page active">
+      <section id="connection-status">
+        <h2>Connection Status</h2>
+        <div id="status-cards" class="card-grid"></div>
+      </section>
+
+      <section id="storage-stats">
+        <h2>Storage Statistics</h2>
+        <div id="stats-cards" class="card-grid"></div>
+      </section>
+
+      <section id="sync-status-section">
+        <h2>Sync Status</h2>
+        <div id="sync-status-cards" class="card-grid"></div>
+      </section>
+    </div>
+
+    <!-- Photos Page -->
+    <div id="page-photos" class="page">
+      <section id="photos-section">
+        <h2>Photos</h2>
+        <div id="photos-toolbar">
+          <select id="filter-service" onchange="loadPhotos(1)">
+            <option value="">All Services</option>
+            <option value="google_photos">Google Photos</option>
+            <option value="google_drive">Google Drive</option>
+            <option value="flickr">Flickr</option>
+            <option value="cloudflare_r2">Cloudflare R2</option>
+          </select>
+          <select id="sort-by" onchange="loadPhotos(1)">
+            <option value="synced_at">Sort by Synced</option>
+            <option value="taken_at">Sort by Taken</option>
+          </select>
+        </div>
+        <div id="photos-grid" class="photo-grid"></div>
+        <div id="photos-pagination" class="pagination"></div>
+      </section>
+    </div>
+
+    <!-- Duplicates Page -->
+    <div id="page-duplicates" class="page">
+      <section id="duplicates-section">
+        <h2>Duplicate Photos</h2>
+        <div id="duplicates-list"></div>
+      </section>
+    </div>
+
+    <!-- Upload Page -->
+    <div id="page-upload" class="page">
+      <section id="upload-section">
+        <h2>Upload Photos</h2>
+        <div id="upload-container">
+          <div id="drop-zone" class="drop-zone"
+               ondragover="handleDragOver(event)"
+               ondragleave="handleDragLeave(event)"
+               ondrop="handleDrop(event)"
+               onclick="document.getElementById('file-input').click()">
+            <div class="drop-zone-content">
+              <div class="drop-zone-icon">&#128247;</div>
+              <p class="drop-zone-title">Drag &amp; drop photos here</p>
+              <p class="drop-zone-hint">or click to browse</p>
+              <p class="drop-zone-hint">Supported: JPEG, PNG, GIF, WEBP, HEIC, TIFF, BMP</p>
+            </div>
+          </div>
+          <input type="file" id="file-input" accept="image/*" multiple
+                 style="display:none" onchange="handleFileSelect(event)" />
+
+          <div id="upload-config" class="upload-config">
+            <label for="target-service-select">Target Service:</label>
+            <select id="target-service-select">
+              <option value="cloudflare_r2">Cloudflare R2</option>
+              <option value="google_drive">Google Drive</option>
+              <option value="google_photos">Google Photos</option>
+              <option value="flickr">Flickr</option>
+            </select>
+            <button id="btn-upload" onclick="startUpload()" disabled>Upload</button>
+          </div>
+
+          <div id="upload-queue" class="upload-queue"></div>
+        </div>
+      </section>
+    </div>
+
+    <!-- Lightbox -->
+    <div id="lightbox" class="lightbox hidden" onclick="closeLightbox()">
+      <div class="lightbox-content" onclick="event.stopPropagation()">
+        <button class="lightbox-close" onclick="closeLightbox()">&#x2715;</button>
+        <img id="lightbox-img" src="" alt="" />
+        <div id="lightbox-info"></div>
+      </div>
+    </div>
+
+    <div id="toast" class="toast hidden"></div>
+  </main>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
