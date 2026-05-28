@@ -47,10 +47,6 @@
         <div id="photos-toolbar">
           <select id="filter-service" onchange="loadPhotos(1)">
             <option value="">All Services</option>
-            <option value="google_photos">Google Photos</option>
-            <option value="google_drive">Google Drive</option>
-            <option value="flickr">Flickr</option>
-            <option value="cloudflare_r2">Cloudflare R2</option>
           </select>
           <select id="sort-by" onchange="loadPhotos(1)">
             <option value="synced_at">Sort by Synced</option>
@@ -93,10 +89,7 @@
           <div id="upload-config" class="upload-config">
             <label for="target-service-select">Target Service:</label>
             <select id="target-service-select">
-              <option value="cloudflare_r2">Cloudflare R2</option>
-              <option value="google_drive">Google Drive</option>
-              <option value="google_photos">Google Photos</option>
-              <option value="flickr">Flickr</option>
+              <option value="">— Select service —</option>
             </select>
             <button id="btn-upload" onclick="startUpload()" disabled>Upload</button>
           </div>

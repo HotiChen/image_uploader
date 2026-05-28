@@ -33,6 +33,24 @@ def _hamming_distance(a: str, b: str) -> int:
     return bin(val_a ^ val_b).count("1")
 
 
+async def _resolve_thumbnail_url(url: str) -> str | None:
+    """Convert r2:// pseudo-URLs to a fetchable HTTPS presigned URL."""
+    if not url.startswith("r2://"):
+        return url
+    from backend.config import get_settings
+    from backend.adapters.cloudflare_r2 import CloudflareR2Adapter
+    settings = get_settings()
+    rest = url[5:]  # strip r2://
+    bucket, key = rest.split("/", 1)
+    adapter = CloudflareR2Adapter(
+        access_key=settings.r2_access_key,
+        secret_key=settings.r2_secret_key,
+        endpoint=settings.r2_endpoint,
+        bucket=bucket,
+    )
+    return await adapter.get_thumbnail_url(key)
+
+
 async def compute_phash(thumbnail_url: str) -> str:
     """Download a thumbnail and compute its pHash as a hex string."""
     async with httpx.AsyncClient(timeout=30.0) as client:
@@ -69,7 +87,10 @@ async def run_dedup_scan(user_id: str, db: AsyncSession) -> None:
         if not photo.thumbnail_url:
             continue
         try:
-            phash_str = await compute_phash(photo.thumbnail_url)
+            url = await _resolve_thumbnail_url(photo.thumbnail_url)
+            if not url:
+                continue
+            phash_str = await compute_phash(url)
             photo.phash = phash_str
         except Exception:
             # Skip this photo if download/hash fails; leave phash as NULL
@@ -84,7 +105,6 @@ async def run_dedup_scan(user_id: str, db: AsyncSession) -> None:
     all_photos = all_phash_result.scalars().all()
 
     if len(all_photos) < 2:
-        await db.commit()
         return
 
     # Step 3: load already-grouped photo IDs to avoid re-grouping
@@ -160,4 +180,4 @@ async def run_dedup_scan(user_id: str, db: AsyncSession) -> None:
         for pid in photo_ids:
             db.add(DuplicateMember(group_id=group_id, photo_id=pid))
 
-    await db.commit()
+    await db.flush()

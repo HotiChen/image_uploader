@@ -11,12 +11,13 @@ Routes:
 Only active when AUTH_MODE=jwt. In AUTH_MODE=local the routes still exist
 but the /users/me endpoint uses the local user dependency.
 """
+import asyncio
 import uuid
-from datetime import datetime
+from datetime import datetime, timezone
 
 import bcrypt
 from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel
+from pydantic import BaseModel, EmailStr, field_validator
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -31,18 +32,14 @@ router = APIRouter(tags=["users"])
 # Password hashing — bcrypt with cost factor 12
 # ---------------------------------------------------------------------------
 
-def _hash_password(password: str, salt: str | None = None) -> tuple[str, str]:
-    """Hash a password with bcrypt. Returns (hashed_str, empty_salt_placeholder).
-
-    The bcrypt hash embeds the salt internally; the salt return value is kept
-    for API compatibility but is not used during verification.
-    """
+def _hash_password(password: str) -> str:
+    """Hash a password with bcrypt (cost factor 12). Returns the hash string."""
     hashed_bytes = bcrypt.hashpw(password.encode(), bcrypt.gensalt(rounds=12))
-    return hashed_bytes.decode(), ""
+    return hashed_bytes.decode()
 
 
-def _verify_password(password: str, hashed: str, salt: str) -> bool:
-    """Verify a password against its bcrypt hash. The salt param is ignored."""
+def _verify_password(password: str, hashed: str) -> bool:
+    """Verify a password against its bcrypt hash."""
     return bcrypt.checkpw(password.encode(), hashed.encode())
 
 
@@ -56,7 +53,6 @@ class UserAuthService:
     @staticmethod
     async def create_user(db: AsyncSession, email: str, password: str) -> User:
         """Create a new user. Raises 400 if email already exists."""
-        # Check for duplicate email
         result = await db.execute(select(User).where(User.email == email))
         existing = result.scalar_one_or_none()
         if existing:
@@ -64,15 +60,13 @@ class UserAuthService:
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Email already registered",
             )
-
-        # Hash password with bcrypt (salt is embedded in the hash)
-        hashed, _ = _hash_password(password)
+        loop = asyncio.get_running_loop()
+        hashed = await loop.run_in_executor(None, _hash_password, password)
         user = User(
             id=str(uuid.uuid4()),
             email=email,
             password_hash=hashed,
-            password_salt=None,  # bcrypt embeds salt; field kept for schema compat
-            created_at=datetime.utcnow(),
+            created_at=datetime.now(timezone.utc).replace(tzinfo=None),
         )
         db.add(user)
         await db.commit()
@@ -86,12 +80,11 @@ class UserAuthService:
         """Return User if credentials are valid, else None."""
         result = await db.execute(select(User).where(User.email == email))
         user = result.scalar_one_or_none()
-        if not user:
+        if not user or not user.password_hash:
             return None
-        if not user.password_hash:
-            return None
-        # password_salt is unused with bcrypt (salt is embedded in the hash)
-        if not _verify_password(password, user.password_hash, ""):
+        loop = asyncio.get_running_loop()
+        ok = await loop.run_in_executor(None, _verify_password, password, user.password_hash)
+        if not ok:
             return None
         return user
 
@@ -101,12 +94,21 @@ class UserAuthService:
 # ---------------------------------------------------------------------------
 
 class RegisterRequest(BaseModel):
-    email: str
+    email: EmailStr
     password: str
+
+    @field_validator("password")
+    @classmethod
+    def password_min_length(cls, v: str) -> str:
+        if len(v) < 8:
+            raise ValueError("Password must be at least 8 characters")
+        if len(v.encode()) > 72:
+            raise ValueError("Password must be at most 72 bytes")
+        return v
 
 
 class LoginRequest(BaseModel):
-    email: str
+    email: EmailStr
     password: str
 
 

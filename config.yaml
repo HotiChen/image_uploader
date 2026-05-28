@@ -1,6 +1,6 @@
 services:
   google_drive:
-    enabled: true
+    enabled: false
   google_photos:
     enabled: false
   flickr:

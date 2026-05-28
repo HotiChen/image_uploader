@@ -1,3 +1,4 @@
+import asyncio
 from fastapi import APIRouter, Depends, HTTPException
 
 from backend.config import get_enabled_services
@@ -9,8 +10,8 @@ router = APIRouter(prefix="/sync", tags=["sync"])
 
 @router.post("")
 async def trigger_sync_all(user_id: str = Depends(get_current_user_id)):
-    results = await sync_all()
-    return {"results": results}
+    asyncio.create_task(sync_all())
+    return {"status": "started", "message": "Sync running in background. Poll /sync/status for progress."}
 
 
 @router.post("/{service}")
@@ -20,10 +21,10 @@ async def trigger_sync_service(
 ):
     if service not in get_enabled_services():
         raise HTTPException(status_code=404, detail=f"Service '{service}' not found or not enabled")
-    result = await sync_service(service)
-    return result
+    asyncio.create_task(sync_service(service))
+    return {"status": "started", "service": service, "message": "Sync running in background. Poll /sync/status for progress."}
 
 
 @router.get("/status")
-async def sync_status():
+async def sync_status(user_id: str = Depends(get_current_user_id)):
     return get_sync_status()
