@@ -1,4 +1,5 @@
 import json
+import logging
 import uuid
 from datetime import datetime, timezone
 
@@ -104,6 +105,7 @@ async def sync_service(service: str) -> dict:
     _sync_status[service] = {"status": "running", "progress": 0}
     settings = get_settings()
     user_id = settings.local_user_id
+    logger = logging.getLogger(__name__)
 
     async with AsyncSessionLocal() as db:
         try:
@@ -112,91 +114,100 @@ async def sync_service(service: str) -> dict:
                 _sync_status[service] = {"status": "idle", "progress": 0, "error": "Not configured"}
                 return {"service": service, "synced": 0, "error": "Not configured"}
 
-            all_photos = []
-            page_token = None
-            while True:
-                photos, page_token = await adapter.list_photos(page_token)
-                all_photos.extend(photos)
-                if not page_token:
-                    break
-
             now = datetime.now(timezone.utc).replace(tzinfo=None)
             synced_count = 0
+            page_token = None
+            page_num = 0
 
-            for i, photo_meta in enumerate(all_photos):
-                result = await db.execute(
-                    select(Photo).where(
-                        Photo.user_id == user_id,
-                        Photo.service == service,
-                        Photo.remote_id == photo_meta.remote_id,
-                    )
-                )
-                existing = result.scalar_one_or_none()
-                if existing:
-                    existing.filename = photo_meta.filename
-                    existing.file_size = photo_meta.file_size
-                    existing.width = photo_meta.width
-                    existing.height = photo_meta.height
-                    existing.taken_at = photo_meta.taken_at
-                    existing.thumbnail_url = photo_meta.thumbnail_url
-                    existing.synced_at = now
-                else:
-                    db.add(
-                        Photo(
-                            id=str(uuid.uuid4()),
-                            user_id=user_id,
-                            service=service,
-                            remote_id=photo_meta.remote_id,
-                            filename=photo_meta.filename,
-                            file_size=photo_meta.file_size,
-                            width=photo_meta.width,
-                            height=photo_meta.height,
-                            taken_at=photo_meta.taken_at,
-                            thumbnail_url=photo_meta.thumbnail_url,
-                            synced_at=now,
+            # Process photos page by page — avoid loading entire library into memory
+            while True:
+                photos, page_token = await adapter.list_photos(page_token)
+
+                for photo_meta in photos:
+                    result = await db.execute(
+                        select(Photo).where(
+                            Photo.user_id == user_id,
+                            Photo.service == service,
+                            Photo.remote_id == photo_meta.remote_id,
                         )
                     )
-                synced_count += 1
-                progress = int((i + 1) / len(all_photos) * 80) if all_photos else 80
-                _sync_status[service] = {"status": "running", "progress": progress}
+                    existing = result.scalar_one_or_none()
+                    if existing:
+                        existing.filename = photo_meta.filename
+                        existing.file_size = photo_meta.file_size
+                        existing.width = photo_meta.width
+                        existing.height = photo_meta.height
+                        existing.taken_at = photo_meta.taken_at
+                        existing.thumbnail_url = photo_meta.thumbnail_url
+                        existing.synced_at = now
+                    else:
+                        db.add(
+                            Photo(
+                                id=str(uuid.uuid4()),
+                                user_id=user_id,
+                                service=service,
+                                remote_id=photo_meta.remote_id,
+                                filename=photo_meta.filename,
+                                file_size=photo_meta.file_size,
+                                width=photo_meta.width,
+                                height=photo_meta.height,
+                                taken_at=photo_meta.taken_at,
+                                thumbnail_url=photo_meta.thumbnail_url,
+                                synced_at=now,
+                            )
+                        )
+                    synced_count += 1
 
-            quota = await adapter.get_storage_quota()
-            result = await db.execute(
-                select(StorageStat).where(
-                    StorageStat.user_id == user_id,
-                    StorageStat.service == service,
-                )
-            )
-            stat = result.scalar_one_or_none()
-            if stat:
-                stat.used_bytes = quota.used_bytes
-                stat.total_bytes = quota.total_bytes
-                stat.photo_count = quota.photo_count
-                stat.updated_at = now
-            else:
-                db.add(
-                    StorageStat(
-                        user_id=user_id,
-                        service=service,
-                        used_bytes=quota.used_bytes,
-                        total_bytes=quota.total_bytes,
-                        photo_count=quota.photo_count,
-                        updated_at=now,
-                    )
-                )
+                # Commit each page so memory stays bounded and partial progress is saved
+                await db.commit()
+                page_num += 1
+                _sync_status[service] = {"status": "running", "progress": min(page_num * 10, 90)}
 
-            await db.commit()
-            _sync_status[service] = {
-                "status": "idle",
-                "progress": 100,
-                "last_synced": now.isoformat(),
-            }
-            return {"service": service, "synced": synced_count}
+                if not page_token:
+                    break
 
         except Exception as e:
             await db.rollback()
             _sync_status[service] = {"status": "idle", "progress": 0, "error": str(e)}
             return {"service": service, "synced": 0, "error": str(e)}
+
+    # Fetch quota separately — its failure should NOT roll back photo data
+    async with AsyncSessionLocal() as db:
+        try:
+            adapter = await _load_adapter_for_service(service, db)
+            if adapter:
+                now = datetime.now(timezone.utc).replace(tzinfo=None)
+                quota = await adapter.get_storage_quota()
+                result = await db.execute(
+                    select(StorageStat).where(
+                        StorageStat.user_id == user_id,
+                        StorageStat.service == service,
+                    )
+                )
+                stat = result.scalar_one_or_none()
+                if stat:
+                    stat.used_bytes = quota.used_bytes
+                    stat.total_bytes = quota.total_bytes
+                    stat.photo_count = quota.photo_count
+                    stat.updated_at = now
+                else:
+                    db.add(
+                        StorageStat(
+                            user_id=user_id,
+                            service=service,
+                            used_bytes=quota.used_bytes,
+                            total_bytes=quota.total_bytes,
+                            photo_count=quota.photo_count,
+                            updated_at=now,
+                        )
+                    )
+                await db.commit()
+        except Exception as quota_err:
+            logger.warning("Quota fetch failed for %s: %s", service, quota_err)
+
+    now_iso = datetime.now(timezone.utc).replace(tzinfo=None).isoformat()
+    _sync_status[service] = {"status": "idle", "progress": 100, "last_synced": now_iso}
+    return {"service": service, "synced": synced_count}
 
 
 async def sync_all() -> list[dict]:

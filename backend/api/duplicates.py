@@ -52,47 +52,50 @@ async def list_duplicates(
     user_id: str = Depends(get_current_user_id),
 ):
     """List all duplicate groups with member photo details."""
-
+    # Query 1: all groups for this user
     groups_result = await db.execute(
         select(DuplicateGroup)
         .where(DuplicateGroup.user_id == user_id)
         .order_by(DuplicateGroup.detected_at.desc())
     )
     groups = groups_result.scalars().all()
+    if not groups:
+        return []
 
-    response: list[DuplicateGroupResponse] = []
-    for group in groups:
-        members_result = await db.execute(
-            select(DuplicateMember).where(DuplicateMember.group_id == group.id)
-        )
-        members = members_result.scalars().all()
+    group_ids = [g.id for g in groups]
 
-        photo_summaries: list[PhotoSummary] = []
-        for member in members:
-            photo_result = await db.execute(
-                select(Photo).where(Photo.id == member.photo_id)
-            )
-            photo = photo_result.scalar_one_or_none()
-            if photo:
-                photo_summaries.append(
-                    PhotoSummary(
-                        id=photo.id,
-                        service=photo.service,
-                        filename=photo.filename,
-                        thumbnail_url=photo.thumbnail_url,
-                        remote_id=photo.remote_id,
-                    )
-                )
+    # Query 2: all members + their photos in one JOIN (replaces N*M queries)
+    rows_result = await db.execute(
+        select(DuplicateMember, Photo)
+        .join(Photo, DuplicateMember.photo_id == Photo.id)
+        .where(DuplicateMember.group_id.in_(group_ids))
+    )
+    rows = rows_result.all()
 
-        response.append(
-            DuplicateGroupResponse(
-                group_id=group.id,
-                detected_at=group.detected_at,
-                members=photo_summaries,
+    # Group members by group_id
+    members_by_group: dict[str, list[PhotoSummary]] = {g.id: [] for g in groups}
+    for member, photo in rows:
+        url = photo.thumbnail_url or ""
+        if url.startswith("r2://"):
+            url = f"/api/v1/photos/{photo.id}/thumbnail"
+        members_by_group[member.group_id].append(
+            PhotoSummary(
+                id=photo.id,
+                service=photo.service,
+                filename=photo.filename,
+                thumbnail_url=url or None,
+                remote_id=photo.remote_id,
             )
         )
 
-    return response
+    return [
+        DuplicateGroupResponse(
+            group_id=g.id,
+            detected_at=g.detected_at,
+            members=members_by_group[g.id],
+        )
+        for g in groups
+    ]
 
 
 @router.delete("/{group_id}/{photo_id}")

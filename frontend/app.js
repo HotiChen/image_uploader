@@ -57,6 +57,7 @@ function showPage(name) {
   if (name === 'photos') loadPhotos(1);
   if (name === 'duplicates') loadDuplicates();
   if (name === 'dashboard') load_sync_status();
+  if (name === 'upload') loadServiceOptions();
 }
 
 // ---------------------------------------------------------------------------
@@ -576,6 +577,46 @@ async function startUpload() {
 }
 
 // ---------------------------------------------------------------------------
+// Service options (dynamic population from /auth/status)
+// ---------------------------------------------------------------------------
+
+async function loadServiceOptions() {
+  try {
+    const resp = await fetch(`${API}/auth/status`);
+    if (!resp.ok) return;
+    const statuses = await resp.json();
+    const services = Object.keys(statuses);
+
+    // Populate Photos filter
+    const filterSelect = document.getElementById('filter-service');
+    filterSelect.innerHTML = '<option value="">All Services</option>';
+    services.forEach(svc => {
+      const opt = document.createElement('option');
+      opt.value = svc;
+      opt.textContent = fmt_service(svc);
+      filterSelect.appendChild(opt);
+    });
+
+    // Populate Upload target
+    const uploadSelect = document.getElementById('target-service-select');
+    const connectedServices = services.filter(svc => statuses[svc] === 'connected');
+    if (connectedServices.length === 0) {
+      uploadSelect.innerHTML = '<option value="">No services connected</option>';
+    } else {
+      uploadSelect.innerHTML = '<option value="">— Select service —</option>';
+      connectedServices.forEach(svc => {
+        const opt = document.createElement('option');
+        opt.value = svc;
+        opt.textContent = fmt_service(svc);
+        uploadSelect.appendChild(opt);
+      });
+    }
+  } catch (e) {
+    console.warn('Failed to load service options:', e);
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Init
 // ---------------------------------------------------------------------------
 
@@ -585,7 +626,7 @@ async function init() {
     show_toast(`${fmt_service(params.get('connected'))} connected`, 'success');
     history.replaceState({}, '', '/');
   }
-  await Promise.all([load_status(), load_stats(), load_sync_status()]);
+  await Promise.all([load_status(), load_stats(), load_sync_status(), loadServiceOptions()]);
 }
 
 document.addEventListener('DOMContentLoaded', init);

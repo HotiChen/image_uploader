@@ -3,6 +3,7 @@ uvicorn[standard]>=0.30.1
 sqlalchemy>=2.0.30
 aiosqlite>=0.20.0
 pydantic-settings>=2.3.1
+email-validator>=2.1.0            # EmailStr validation in pydantic models
 python-dotenv>=1.0.1
 pyyaml>=6.0.1
 cryptography>=42.0.8
