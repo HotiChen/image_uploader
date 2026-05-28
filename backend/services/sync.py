@@ -30,11 +30,27 @@ async def _load_adapter_for_service(service: str, db: AsyncSession) -> StorageAd
         case "cloudflare_r2":
             if not settings.r2_access_key:
                 return None
+            from backend.adapters.registry import _get_r2_bucket_list
+            buckets = _get_r2_bucket_list(settings)
+            bucket = buckets[0] if buckets else settings.r2_bucket
+            if not bucket:
+                return None
             return CloudflareR2Adapter(
                 access_key=settings.r2_access_key,
                 secret_key=settings.r2_secret_key,
                 endpoint=settings.r2_endpoint,
-                bucket=settings.r2_bucket,
+                bucket=bucket,
+            )
+
+        case _ if service.startswith("r2_"):
+            if not settings.r2_access_key:
+                return None
+            bucket = service[3:]  # strip "r2_" prefix
+            return CloudflareR2Adapter(
+                access_key=settings.r2_access_key,
+                secret_key=settings.r2_secret_key,
+                endpoint=settings.r2_endpoint,
+                bucket=bucket,
             )
 
         case "google_drive" | "google_photos":
