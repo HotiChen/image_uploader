@@ -105,7 +105,6 @@ async def run_dedup_scan(user_id: str, db: AsyncSession) -> None:
     all_photos = all_phash_result.scalars().all()
 
     if len(all_photos) < 2:
-        await db.commit()
         return
 
     # Step 3: load already-grouped photo IDs to avoid re-grouping
@@ -181,4 +180,4 @@ async def run_dedup_scan(user_id: str, db: AsyncSession) -> None:
         for pid in photo_ids:
             db.add(DuplicateMember(group_id=group_id, photo_id=pid))
 
-    await db.commit()
+    await db.flush()

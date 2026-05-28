@@ -78,10 +78,7 @@ async def upload_photo(
             tmp.write(data)
 
         # Use the adapter directly (already loaded above) to avoid a second DB query
-        try:
-            photo_meta = await adapter.upload(tmp_path, file.filename or "upload")
-        except Exception as exc:
-            raise RuntimeError(str(exc)) from exc
+        photo_meta = await adapter.upload(tmp_path, file.filename or "upload")
 
     except HTTPException:
         raise

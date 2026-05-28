@@ -1,7 +1,7 @@
 import asyncio
 import mimetypes
 import os
-from datetime import datetime
+from datetime import datetime, timezone
 from functools import partial
 
 import boto3
@@ -113,7 +113,7 @@ class CloudflareR2Adapter(StorageAdapter):
             file_size=file_size,
             width=None,
             height=None,
-            taken_at=datetime.utcnow(),
+            taken_at=datetime.now(timezone.utc).replace(tzinfo=None),
             thumbnail_url=f"r2://{self._bucket}/{filename}",
         )
 

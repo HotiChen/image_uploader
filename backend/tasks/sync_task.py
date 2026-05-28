@@ -28,6 +28,7 @@ async def run_scheduled_dedup() -> None:
 
     async with AsyncSessionLocal() as db:
         await run_dedup_scan(user_id, db)
+        await db.commit()
 
 
 async def run_scheduled_sync() -> None:
